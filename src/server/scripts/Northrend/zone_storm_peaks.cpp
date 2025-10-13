@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "AreaDefines.h"
 #include "CombatAI.h"
 #include "CreatureScript.h"
 #include "Player.h"
@@ -27,89 +28,90 @@
 #include "Vehicle.h"
 #include "WaypointMgr.h"
 
-// Ours
-enum qSniffing
+enum qSniffingOutThePerpetrator
 {
+    NPC_FROSTHOUND                          = 29677,
     SPELL_SUMMON_PURSUERS_PERIODIC          = 54993,
     SPELL_SNIFFING_CREDIT                   = 55477,
+    TALK_EMOTE_FROSTHOUND_SNIFF             = 0,
+    TALK_SEEN                               = 1,
+    TALK_CONFRONT                           = 2,
+    TALK_EMOTE_TRACKED_COMPLETE             = 3,
 };
 
-class npc_frosthound : public CreatureScript
+struct npc_frosthound : public npc_escortAI
 {
-public:
-    npc_frosthound() : CreatureScript("npc_frosthound") { }
+    explicit npc_frosthound(Creature* creature) : npc_escortAI(creature), _summons(creature) {}
 
-    struct npc_frosthoundAI : public npc_escortAI
+    void AttackStart(Unit* /*who*/) override {}
+    void JustEngagedWith(Unit* /*who*/) override {}
+    void EnterEvadeMode(EvadeReason /* why */) override {}
+    void JustDied(Unit* /*killer*/) override { }
+    void OnCharmed(bool /*apply*/) override { }
+
+    void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
     {
-        npc_frosthoundAI(Creature* creature) : npc_escortAI(creature) {}
-
-        void AttackStart(Unit* /*who*/) override {}
-        void JustEngagedWith(Unit* /*who*/) override {}
-        void EnterEvadeMode(EvadeReason /* why */) override {}
-
-        void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
+        if (who->IsPlayer())
         {
-            if (who->GetTypeId() == TYPEID_PLAYER)
+            if (apply)
             {
-                if (apply)
-                {
-                    me->SetFaction(who->GetFaction());
-                    me->CastSpell(me, SPELL_SUMMON_PURSUERS_PERIODIC, true);
-                    Start(false, true, who->GetGUID());
-                }
+                me->SetFaction(who->GetFaction());
+                me->CastSpell(me, SPELL_SUMMON_PURSUERS_PERIODIC, true);
+                Start(false, true, who->GetGUID());
+                Talk(TALK_EMOTE_FROSTHOUND_SNIFF, me);
             }
         }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-        }
-
-        void OnCharmed(bool /*apply*/) override
-        {
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            npc_escortAI::UpdateAI(diff);
-
-            if (!UpdateVictim())
-                return;
-        }
-
-        void WaypointReached(uint32 waypointId) override
-        {
-            Player* player = GetPlayerForEscort();
-            if (!player)
-                return;
-
-            switch (waypointId)
-            {
-                case 0:
-                    me->TextEmote("You've been seen! Use the net and Freezing elixir to keep the dwarves away!", nullptr, true);
-                    break;
-                case 19:
-                    me->TextEmote("The frosthound has located the thief's hiding place. Confront him!", 0, true);
-                    if (Unit* summoner = me->ToTempSummon()->GetSummonerUnit())
-                        summoner->ToPlayer()->KilledMonsterCredit(29677);
-                    break;
-            }
-        }
-
-        void JustSummoned(Creature* cr) override
-        {
-            cr->ToTempSummon()->SetTempSummonType(TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT);
-            cr->ToTempSummon()->InitStats(20000);
-            if (urand(0, 1))
-                cr->GetMotionMaster()->MoveFollow(me, 0.0f, 0.0f);
-            else if (cr->AI())
-                cr->AI()->AttackStart(me);
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return new npc_frosthoundAI(creature);
     }
+
+    void UpdateAI(uint32 diff) override
+    {
+        npc_escortAI::UpdateAI(diff);
+
+        if (!UpdateVictim())
+            return;
+    }
+
+    void WaypointReached(uint32 waypointId) override
+    {
+        Player* player = GetPlayerForEscort();
+        if (!player)
+            return;
+
+        switch (waypointId)
+        {
+            case 0:
+                Talk(TALK_SEEN, player);
+                break;
+            case 34:
+                Talk(TALK_EMOTE_TRACKED_COMPLETE, me);
+                Talk(TALK_CONFRONT, player);
+                if (Unit* summoner = me->ToTempSummon()->GetSummonerUnit())
+                    summoner->ToPlayer()->KilledMonsterCredit(NPC_FROSTHOUND);
+                _summons.DespawnAll();
+                break;
+            default:
+                break;
+        }
+    }
+
+    void JustSummoned(Creature* cr) override
+    {
+        _summons.Summon(cr);
+        cr->ToTempSummon()->SetTempSummonType(TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT);
+        cr->ToTempSummon()->InitStats(20000);
+        if (urand(0, 1))
+            cr->GetMotionMaster()->MoveFollow(me, 0.0f, 0.0f);
+        else if (cr->AI())
+            cr->AI()->AttackStart(me);
+    }
+
+    void Reset() override
+    {
+        _summons.DespawnAll();
+    }
+
+private:
+    SummonList _summons;
 };
 
 enum eIronWatcher
@@ -350,7 +352,7 @@ public:
 
         void EnterEvadeMode(EvadeReason why) override
         {
-            if (switching || me->HasAuraType(SPELL_AURA_CONTROL_VEHICLE))
+            if (switching || me->HasControlVehicleAura())
                 return;
             ScriptedAI::EnterEvadeMode(why);
         }
@@ -586,48 +588,37 @@ public:
     }
 };
 
-class spell_q13003_thursting_hodirs_spear : public SpellScriptLoader
+class spell_q13003_thursting_hodirs_spear_aura : public AuraScript
 {
-public:
-    spell_q13003_thursting_hodirs_spear() : SpellScriptLoader("spell_q13003_thursting_hodirs_spear") { }
+    PrepareAuraScript(spell_q13003_thursting_hodirs_spear_aura);
 
-    class spell_q13003_thursting_hodirs_spear_AuraScript : public AuraScript
+    void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        PrepareAuraScript(spell_q13003_thursting_hodirs_spear_AuraScript);
+        ModStackAmount(60);
+    }
 
-        void OnApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    void AfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (Creature* creature = GetUnitOwner()->ToCreature())
         {
-            ModStackAmount(60);
-        }
-
-        void AfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
-        {
-            if (Creature* creature = GetUnitOwner()->ToCreature())
+            if (!creature->IsInEvadeMode())
             {
-                if (!creature->IsInEvadeMode())
-                {
-                    creature->RemoveAllAuras();
-                    creature->AI()->EnterEvadeMode();
-                }
+                creature->RemoveAllAuras();
+                creature->AI()->EnterEvadeMode();
             }
         }
+    }
 
-        void HandlePeriodic(AuraEffect const* /* aurEff */)
-        {
-            ModStackAmount(-1);
-        }
-
-        void Register() override
-        {
-            OnEffectPeriodic += AuraEffectPeriodicFn(spell_q13003_thursting_hodirs_spear_AuraScript::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
-            OnEffectApply += AuraEffectApplyFn(spell_q13003_thursting_hodirs_spear_AuraScript::OnApply, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
-            AfterEffectRemove += AuraEffectRemoveFn(spell_q13003_thursting_hodirs_spear_AuraScript::AfterRemove, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
-        }
-    };
-
-    AuraScript* GetAuraScript() const override
+    void HandlePeriodic(AuraEffect const* /* aurEff */)
     {
-        return new spell_q13003_thursting_hodirs_spear_AuraScript();
+        ModStackAmount(-1);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_q13003_thursting_hodirs_spear_aura::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+        OnEffectApply += AuraEffectApplyFn(spell_q13003_thursting_hodirs_spear_aura::OnApply, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_q13003_thursting_hodirs_spear_aura::AfterRemove, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
     }
 };
 
@@ -639,62 +630,55 @@ enum q13007IronColossus
     SPELL_COLOSSUS_GROUND_SLAM      = 61673
 };
 
-class spell_q13007_iron_colossus : public SpellScriptLoader
+class spell_q13007_iron_colossus : public SpellScript
 {
-public:
-    spell_q13007_iron_colossus() : SpellScriptLoader("spell_q13007_iron_colossus") { }
+    PrepareSpellScript(spell_q13007_iron_colossus);
 
-    class spell_q13007_iron_colossus_SpellScript : public SpellScript
+    bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        PrepareSpellScript(spell_q13007_iron_colossus_SpellScript);
+        return ValidateSpellInfo({ SPELL_JORMUNGAR_SUBMERGE_VISUAL, SPELL_COLOSSUS_GROUND_SLAM });
+    }
 
-        void HandleDummy(SpellEffIndex effIndex)
+    void HandleDummy(SpellEffIndex effIndex)
+    {
+        PreventHitDefaultEffect(effIndex);
+        Creature* caster = GetCaster()->ToCreature();
+        if (!caster)
+            return;
+
+        if (GetSpellInfo()->Id == SPELL_JORMUNGAR_SUBMERGE)
         {
-            PreventHitDefaultEffect(effIndex);
-            Creature* caster = GetCaster()->ToCreature();
-            if (!caster)
-                return;
+            caster->CastSpell(caster, SPELL_JORMUNGAR_SUBMERGE_VISUAL, true);
+            caster->ApplySpellImmune(SPELL_COLOSSUS_GROUND_SLAM, IMMUNITY_ID, SPELL_COLOSSUS_GROUND_SLAM, true);
+            caster->RemoveUnitFlag(UNIT_FLAG_DISABLE_MOVE);
+            caster->SetControlled(false, UNIT_STATE_ROOT);
+            for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
+                caster->m_spells[i] = 0;
 
-            if (GetSpellInfo()->Id == SPELL_JORMUNGAR_SUBMERGE)
-            {
-                caster->CastSpell(caster, SPELL_JORMUNGAR_SUBMERGE_VISUAL, true);
-                caster->ApplySpellImmune(SPELL_COLOSSUS_GROUND_SLAM, IMMUNITY_ID, SPELL_COLOSSUS_GROUND_SLAM, true);
-                caster->RemoveUnitFlag(UNIT_FLAG_DISABLE_MOVE);
-                caster->SetControlled(false, UNIT_STATE_ROOT);
+            caster->m_spells[0] = SPELL_JORMUNGAR_EMERGE;
+        }
+        else
+        {
+            caster->RemoveAurasDueToSpell(SPELL_JORMUNGAR_SUBMERGE_VISUAL);
+            caster->ApplySpellImmune(SPELL_COLOSSUS_GROUND_SLAM, IMMUNITY_ID, SPELL_COLOSSUS_GROUND_SLAM, false);
+            caster->SetUnitFlag(UNIT_FLAG_DISABLE_MOVE);
+            caster->SetControlled(true, UNIT_STATE_ROOT);
+
+            if (CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(caster->GetEntry()))
                 for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
-                    caster->m_spells[i] = 0;
-
-                caster->m_spells[0] = SPELL_JORMUNGAR_EMERGE;
-            }
-            else
-            {
-                caster->RemoveAurasDueToSpell(SPELL_JORMUNGAR_SUBMERGE_VISUAL);
-                caster->ApplySpellImmune(SPELL_COLOSSUS_GROUND_SLAM, IMMUNITY_ID, SPELL_COLOSSUS_GROUND_SLAM, false);
-                caster->SetUnitFlag(UNIT_FLAG_DISABLE_MOVE);
-                caster->SetControlled(true, UNIT_STATE_ROOT);
-
-                if (CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(caster->GetEntry()))
-                    for (uint8 i = 0; i < MAX_CREATURE_SPELLS; ++i)
-                        caster->m_spells[i] = ct->spells[i];
-            }
-
-            if (Player* player = caster->GetCharmerOrOwnerPlayerOrPlayerItself())
-                player->VehicleSpellInitialize();
+                    caster->m_spells[i] = ct->spells[i];
         }
 
-        void Register() override
-        {
-            OnEffectHitTarget += SpellEffectFn(spell_q13007_iron_colossus_SpellScript::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
-        }
-    };
+        if (Player* player = caster->GetCharmerOrOwnerPlayerOrPlayerItself())
+            player->VehicleSpellInitialize();
+    }
 
-    SpellScript* GetSpellScript() const override
+    void Register() override
     {
-        return new spell_q13007_iron_colossus_SpellScript();
-    };
+        OnEffectHitTarget += SpellEffectFn(spell_q13007_iron_colossus::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
 };
 
-// Theirs
 /*######
 ## npc_roxi_ramrocket
 ######*/
@@ -717,11 +701,11 @@ public:
             player->PrepareQuestMenu(creature->GetGUID());
 
         //Trainer Menu
-        if ( creature->IsTrainer() )
+        if (creature->IsTrainer())
             AddGossipItemFor(player, GOSSIP_ICON_TRAINER, GOSSIP_TEXT_TRAIN, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_TRAIN);
 
         //Vendor Menu
-        if ( creature->IsVendor() )
+        if (creature->IsVendor())
             if (player->HasSpell(SPELL_MECHANO_HOG) || player->HasSpell(SPELL_MEKGINEERS_CHOPPER))
                 AddGossipItemFor(player, GOSSIP_ICON_VENDOR, GOSSIP_TEXT_BROWSE_GOODS, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_TRADE);
 
@@ -818,8 +802,6 @@ enum FreedProtoDrake
 {
     NPC_DRAKE                           = 29709,
 
-    AREA_VALLEY_OF_ANCIENT_WINTERS      = 4437,
-
     TEXT_EMOTE                          = 0,
 
     SPELL_KILL_CREDIT_PRISONER          = 55144,
@@ -886,13 +868,13 @@ public:
                 case EVENT_REACHED_HOME:
                     if (Vehicle* vehicle = me->GetVehicleKit())
                         if (Unit* player = vehicle->GetPassenger(0))
-                            if (player->GetTypeId() == TYPEID_PLAYER)
+                            if (player->IsPlayer())
                             {
                                 // for each prisoner on drake, give credit
                                 for (uint8 i = 1; i < 4; ++i)
                                     if (Unit* prisoner = me->GetVehicleKit()->GetPassenger(i))
                                     {
-                                        if (prisoner->GetTypeId() != TYPEID_UNIT)
+                                        if (!prisoner->IsCreature())
                                             return;
                                         prisoner->CastSpell(player, SPELL_KILL_CREDIT_PRISONER, true);
                                         prisoner->CastSpell(prisoner, SPELL_SUMMON_LIBERATED, true);
@@ -927,7 +909,7 @@ public:
 
         void PassengerBoarded(Unit* who, int8 /*seatId*/, bool apply) override
         {
-            if (who->GetTypeId() == TYPEID_PLAYER)
+            if (who->IsPlayer())
             {
                 if (apply)
                     Start(false, true, who->GetGUID());
@@ -1026,45 +1008,34 @@ enum CloseRift
     SPELL_DESPAWN_RIFT          = 61665
 };
 
-class spell_close_rift : public SpellScriptLoader
+class spell_close_rift_aura : public AuraScript
 {
-public:
-    spell_close_rift() : SpellScriptLoader("spell_close_rift") { }
+    PrepareAuraScript(spell_close_rift_aura);
 
-    class spell_close_rift_AuraScript : public AuraScript
+    bool Load() override
     {
-        PrepareAuraScript(spell_close_rift_AuraScript);
-
-        bool Load() override
-        {
-            _counter = 0;
-            return true;
-        }
-
-        bool Validate(SpellInfo const* /*spell*/) override
-        {
-            return ValidateSpellInfo({ SPELL_DESPAWN_RIFT });
-        }
-
-        void HandlePeriodic(AuraEffect const* /* aurEff */)
-        {
-            if (++_counter == 5)
-                GetTarget()->CastSpell((Unit*)nullptr, SPELL_DESPAWN_RIFT, true);
-        }
-
-        void Register() override
-        {
-            OnEffectPeriodic += AuraEffectPeriodicFn(spell_close_rift_AuraScript::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
-        }
-
-    private:
-        uint8 _counter;
-    };
-
-    AuraScript* GetAuraScript() const override
-    {
-        return new spell_close_rift_AuraScript();
+        _counter = 0;
+        return true;
     }
+
+    bool Validate(SpellInfo const* /*spell*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DESPAWN_RIFT });
+    }
+
+    void HandlePeriodic(AuraEffect const* /* aurEff */)
+    {
+        if (++_counter == 5)
+            GetTarget()->CastSpell((Unit*)nullptr, SPELL_DESPAWN_RIFT, true);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_close_rift_aura::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+
+private:
+    uint8 _counter;
 };
 
 enum CollapsingCave
@@ -1144,7 +1115,7 @@ public:
                         {
                             if (Unit* player = vehicle->GetPassenger(0))
                             {
-                                if (player->GetTypeId() == TYPEID_PLAYER)
+                                if (player->IsPlayer())
                                 {
                                     player->m_Events.AddEventAtOffset([player]()
                                     {
@@ -1164,7 +1135,7 @@ public:
                         {
                             if (Unit* player = vehicle->GetPassenger(0))
                             {
-                                if (player->GetTypeId() == TYPEID_PLAYER)
+                                if (player->IsPlayer())
                                 {
                                     player->m_Events.AddEventAtOffset([player]()
                                     {
@@ -1198,21 +1169,46 @@ public:
         return new npc_vehicle_d16_propelled_deliveryAI(creature);
     }
 };
+
+enum StormcrestEagle
+{
+    NPC_STORMCREST_EAGLE = 29854
+};
+
+// 56393 - Feed Stormcrest Eagle
+class spell_feed_stormcrest_eagle : public SpellScript
+{
+    PrepareSpellScript(spell_feed_stormcrest_eagle);
+
+    SpellCastResult CheckCast()
+    {
+        if (GetCaster()->FindNearestCreature(NPC_STORMCREST_EAGLE, 15.0f, true))
+            return SPELL_CAST_OK;
+
+        return SPELL_FAILED_BAD_TARGETS;
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_feed_stormcrest_eagle::CheckCast);
+    }
+};
+
 void AddSC_storm_peaks()
 {
-    new npc_frosthound();
+    RegisterCreatureAI(npc_frosthound);
     new npc_iron_watcher();
     new npc_time_lost_proto_drake();
     new npc_wild_wyrm();
-    new spell_q13003_thursting_hodirs_spear();
-    new spell_q13007_iron_colossus();
+    RegisterSpellScript(spell_q13003_thursting_hodirs_spear_aura);
+    RegisterSpellScript(spell_q13007_iron_colossus);
     new npc_roxi_ramrocket();
     new npc_brunnhildar_prisoner();
     new npc_freed_protodrake();
     new npc_icefang();
     new npc_hyldsmeet_protodrake();
-    new spell_close_rift();
+    RegisterSpellScript(spell_close_rift_aura);
     new npc_vehicle_d16_propelled_delivery();
     RegisterSpellScript(spell_q12823_remove_collapsing_cave_aura);
+    RegisterSpellScript(spell_feed_stormcrest_eagle);
 }
-

@@ -20,10 +20,16 @@
 #include "ScriptedCreature.h"
 #include "utgarde_pinnacle.h"
 
+ObjectData const creatureData[] =
+{
+    { NPC_SKADI_THE_RUTHLESS, DATA_SKADI_THE_RUTHLESS },
+    { 0,                      0                       }
+};
+
 class instance_utgarde_pinnacle : public InstanceMapScript
 {
 public:
-    instance_utgarde_pinnacle() : InstanceMapScript("instance_utgarde_pinnacle", 575) { }
+    instance_utgarde_pinnacle() : InstanceMapScript("instance_utgarde_pinnacle", MAP_UTGARDE_PINNACLE) { }
 
     InstanceScript* GetInstanceScript(InstanceMap* pMap) const override
     {
@@ -36,7 +42,6 @@ public:
 
         ObjectGuid SvalaSorrowgrave;
         ObjectGuid GortokPalehoof;
-        ObjectGuid SkadiRuthless;
         ObjectGuid KingYmiron;
         ObjectGuid FrenziedWorgen;
         ObjectGuid RavenousFurbolg;
@@ -59,6 +64,7 @@ public:
         void Initialize() override
         {
             SetHeaders(DataHeader);
+            LoadObjectData(creatureData, nullptr);
             SkadiHits        = 0;
             SkadiInRange     = 0;
 
@@ -73,23 +79,20 @@ public:
         bool IsEncounterInProgress() const override
         {
             for(uint8 i = 0; i < MAX_ENCOUNTERS; ++i)
-                if(Encounters[i] == IN_PROGRESS)
+                if (Encounters[i] == IN_PROGRESS)
                     return true;
 
             return false;
         }
         void OnCreatureCreate(Creature* pCreature) override
         {
-            switch(pCreature->GetEntry())
+            switch (pCreature->GetEntry())
             {
                 case NPC_SVALA_SORROWGRAVE:
                     SvalaSorrowgrave = pCreature->GetGUID();
                     break;
                 case NPC_GORTOK_PALEHOOF:
                     GortokPalehoof = pCreature->GetGUID();
-                    break;
-                case NPC_SKADI_THE_RUTHLESS:
-                    SkadiRuthless = pCreature->GetGUID();
                     break;
                 case NPC_KING_YMIRON:
                     KingYmiron = pCreature->GetGUID();
@@ -110,11 +113,13 @@ public:
                     Grauf = pCreature->GetGUID();
                     break;
             }
+
+            InstanceScript::OnCreatureCreate(pCreature);
         }
 
         void OnGameObjectCreate(GameObject* pGo) override
         {
-            switch(pGo->GetEntry())
+            switch (pGo->GetEntry())
             {
                 case GO_SKADI_THE_RUTHLESS_DOOR:
                     SkadiRuthlessDoor = pGo->GetGUID();
@@ -137,7 +142,7 @@ public:
 
         bool CheckAchievementCriteriaMeet(uint32 criteria_id, Player const*  /*source*/, Unit const*  /*target*/, uint32  /*miscvalue1*/) override
         {
-            switch(criteria_id)
+            switch (criteria_id)
             {
                 case 7322: // The Incredible Hulk (2043)
                     return svalaAchievement;
@@ -151,7 +156,7 @@ public:
 
         void SetData(uint32 type, uint32 data) override
         {
-            switch(type)
+            switch (type)
             {
                 case DATA_SVALA_SORROWGRAVE:
                 case DATA_GORTOK_PALEHOOF:
@@ -212,7 +217,7 @@ public:
 
         uint32 GetData(uint32 type) const override
         {
-            switch(type)
+            switch (type)
             {
                 case DATA_SVALA_SORROWGRAVE:
                     return Encounters[0];
@@ -238,8 +243,6 @@ public:
                     return SvalaSorrowgrave;
                 case DATA_GORTOK_PALEHOOF:
                     return GortokPalehoof;
-                case DATA_SKADI_THE_RUTHLESS:
-                    return SkadiRuthless;
                 case DATA_KING_YMIRON:
                     return KingYmiron;
                 case DATA_NPC_FRENZIED_WORGEN:
@@ -271,4 +274,3 @@ void AddSC_instance_utgarde_pinnacle()
 {
     new instance_utgarde_pinnacle();
 }
-
